@@ -1,0 +1,461 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>批次圖片壓縮</title>
+<style>
+  :root {
+    color-scheme: light;
+    --ink: #142b24;
+    --muted: #50645b;
+    --line: #d6e1d8;
+    --brand: #166146;
+    --mint: #e9f6eb;
+    font-family: "Segoe UI", "Microsoft JhengHei", "PingFang TC", system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; color: var(--ink); background: #f6f8f3; }
+  main { width: min(920px, calc(100% - 32px)); margin: 44px auto 56px; }
+  .intro {
+    display: flex; align-items: center; justify-content: space-between; gap: 24px;
+    padding: clamp(24px, 5vw, 40px);
+    color: #fff; border-radius: 24px;
+    background: radial-gradient(ellipse at top right, #2b7258, transparent 65%), #143e30;
+  }
+  h1 { margin: 0; font-size: clamp(1.75rem, 5vw, 2.75rem); letter-spacing: .03em; }
+  .intro p { margin: 12px 0 0; color: #e1f0e5; line-height: 1.65; }
+  .limit { flex: none; padding: 12px 15px; border: 1px solid #88b4a0; border-radius: 12px; text-align: center; }
+  .limit strong, .limit span { display: block; }
+  .limit strong { font-size: 1.32rem; white-space: nowrap; }
+  .limit span { font-size: .78rem; color: #e1f0e5; }
+  .panel { margin-top: 18px; padding: clamp(16px, 4vw, 28px); background: #fff; border: 1px solid var(--line); border-radius: 20px; }
+  .drop {
+    display: grid; justify-items: center; gap: 10px; padding: 28px 16px;
+    background: #f6faf6; border: 2px dashed #8caf9d; border-radius: 14px; text-align: center;
+  }
+  .drop.dragging { background: var(--mint); border-color: var(--brand); }
+  .drop p, .hint { margin: 0; font-size: .88rem; color: var(--muted); line-height: 1.55; }
+  button, select, input { font: inherit; }
+  button { padding: 10px 16px; border-radius: 9px; border: 1px solid var(--line); background: #fff; color: var(--ink); font-weight: 650; cursor: pointer; }
+  button:not(:disabled):hover { background: var(--mint); }
+  .primary { color: #fff; background: var(--brand); border-color: var(--brand); }
+  .primary:not(:disabled):hover { background: #104e37; }
+  button:disabled { opacity: .48; cursor: default; }
+  :focus-visible { outline: 3px solid #2678b0; outline-offset: 3px; }
+  .settings { display: flex; flex-wrap: wrap; align-items: end; gap: 14px; margin-top: 18px; }
+  label.setting { display: grid; gap: 6px; font-size: .88rem; font-weight: 650; }
+  select, input[type=number] { min-height: 43px; min-width: 0; border: 1px solid #a6b9ad; border-radius: 9px; background: #fff; padding: 8px 10px; color: var(--ink); }
+  input[type=number] { width: 150px; }
+  .hint { margin-top: 10px; }
+  .queue-head, .actions { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+  h2 { margin: 0; font-size: 1.2rem; }
+  #status { margin: 12px 0; color: var(--muted); line-height: 1.55; overflow-wrap: anywhere; }
+  progress { display: block; width: 100%; height: 8px; margin: 12px 0; accent-color: var(--brand); }
+  [hidden] { display: none !important; }
+  #items { list-style: none; margin: 0; padding: 0; }
+  #items li { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 10px; padding: 12px 0; border-top: 1px solid var(--line); }
+  .file-name { display: block; font-weight: 650; overflow-wrap: anywhere; }
+  .file-details { display: block; margin-top: 4px; font-size: .85rem; color: var(--muted); overflow-wrap: anywhere; }
+  .failed { color: #9a321e; }
+  .ready { color: var(--brand); }
+  .remove { padding: 6px 10px; font-size: .85rem; }
+  @media (max-width: 460px) {
+    main { margin-top: 16px; }
+    .intro { align-items: flex-start; flex-direction: column; gap: 14px; }
+    .limit { display: flex; align-items: baseline; gap: 8px; padding: 6px 12px; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header class="intro">
+    <div>
+      <h1>批次圖片壓縮</h1>
+      <p>等比例縮圖，處理完成後一次下載 ZIP。</p>
+    </div>
+    <div class="limit"><strong>500 KB</strong><span>單張上限</span></div>
+  </header>
+
+  <section class="panel" aria-label="加入圖片與設定">
+    <div class="drop" id="drop">
+      <p>拖曳圖片到這裡，或選擇多張圖片</p>
+      <button type="button" id="pick">選擇圖片</button>
+      <input type="file" id="files" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" multiple hidden>
+      <p>支援 JPG、PNG、WebP · 可離線使用，圖片在裝置上處理</p>
+    </div>
+    <div class="settings">
+      <label class="setting">輸出格式
+        <select id="format">
+          <option value="auto">保留原格式</option>
+          <option value="image/jpeg">JPG</option>
+          <option value="image/png">PNG</option>
+          <option value="image/webp">WebP</option>
+        </select>
+      </label>
+      <label class="setting">最長邊上限（px）
+        <input type="number" id="edge" placeholder="選填" min="1" max="16384" step="1" inputmode="numeric">
+      </label>
+    </div>
+    <p class="hint">留空會優先保留原尺寸，需要時才縮小。轉成 JPG 時，透明區域會填成白色；重新編碼的動態圖片會輸出成靜態圖片。</p>
+  </section>
+
+  <section class="panel" aria-labelledby="queue">
+    <div class="queue-head">
+      <h2 id="queue">處理清單</h2>
+      <div class="actions">
+        <button type="button" id="clear" disabled>清空</button>
+        <button type="button" id="run" disabled>開始處理</button>
+        <button type="button" id="download" class="primary" disabled>下載全部 ZIP</button>
+      </div>
+    </div>
+    <p id="status" role="status">請先加入圖片。</p>
+    <progress id="progress" aria-label="處理進度" value="0" max="1" hidden></progress>
+    <ul id="items"></ul>
+  </section>
+</main>
+<script>
+  'use strict';
+  const LIMIT = 500_000;
+  const ZIP_LIMIT = 0xffffffff;
+  const mimeExtensions = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
+  const byId = (id) => document.getElementById(id);
+  const pick = byId('pick');
+  const input = byId('files');
+  const drop = byId('drop');
+  const format = byId('format');
+  const edge = byId('edge');
+  const clear = byId('clear');
+  const run = byId('run');
+  const download = byId('download');
+  const status = byId('status');
+  const progress = byId('progress');
+  const list = byId('items');
+  const entries = [];
+  let busy = false;
+
+  function sizeLabel(bytes) {
+    return bytes < 1000 ? `${bytes} B` : `${(bytes / 1000).toFixed(1)} KB`;
+  }
+
+  function updateButtons() {
+    pick.disabled = format.disabled = edge.disabled = busy;
+    clear.disabled = run.disabled = busy || entries.length === 0;
+    download.disabled = busy || !entries.some((entry) => entry.result);
+    for (const entry of entries) entry.remove.disabled = busy;
+  }
+
+  function clearResults(message) {
+    for (const entry of entries) {
+      if (!entry.result && !entry.failed) continue;
+      entry.result = null;
+      entry.failed = false;
+      entry.details.className = 'file-details';
+      entry.details.textContent = `${sizeLabel(entry.file.size)} · 待處理`;
+    }
+    status.textContent = message;
+    updateButtons();
+  }
+
+  function addFiles(files) {
+    if (busy) return;
+    const accepted = Array.from(files).filter((file) => /\.(jpe?g|png|webp)$/i.test(file.name) || Object.hasOwn(mimeExtensions, file.type));
+    if (accepted.length) clearResults('');
+    for (const file of accepted) {
+      const row = document.createElement('li');
+      const description = document.createElement('div');
+      const name = document.createElement('span');
+      const details = document.createElement('span');
+      const remove = document.createElement('button');
+      name.className = 'file-name';
+      name.textContent = file.name;
+      details.className = 'file-details';
+      details.textContent = `${sizeLabel(file.size)} · 待處理`;
+      remove.type = 'button';
+      remove.className = 'remove';
+      remove.textContent = '移除';
+      remove.setAttribute('aria-label', `移除 ${file.name}`);
+      const entry = { file, details, remove, result: null, failed: false };
+      remove.addEventListener('click', () => {
+        entries.splice(entries.indexOf(entry), 1);
+        row.remove();
+        const ready = entries.filter((item) => item.result).length;
+        status.textContent = entries.length ? `清單共 ${entries.length} 張，${ready} 張可下載。` : '請先加入圖片。';
+        updateButtons();
+      });
+      description.append(name, details);
+      row.append(description, remove);
+      list.append(row);
+      entries.push(entry);
+    }
+    const skipped = files.length - accepted.length;
+    status.textContent = [
+      accepted.length ? `清單共 ${entries.length} 張，按「開始處理」即可壓縮。` : '',
+      skipped ? `已略過 ${skipped} 個不支援的檔案。` : ''
+    ].join(' ').trim();
+    updateButtons();
+  }
+
+  pick.addEventListener('click', () => input.click());
+  input.addEventListener('change', () => {
+    if (input.files.length) addFiles(input.files);
+    input.value = '';
+  });
+  window.addEventListener('dragover', (event) => {
+    if (!Array.from(event.dataTransfer.types).includes('Files')) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = !busy && drop.contains(event.target) ? 'copy' : 'none';
+    drop.classList.toggle('dragging', !busy && drop.contains(event.target));
+  });
+  drop.addEventListener('dragleave', (event) => {
+    if (!drop.contains(event.relatedTarget)) drop.classList.remove('dragging');
+  });
+  window.addEventListener('drop', (event) => {
+    if (!event.dataTransfer.files.length) return;
+    event.preventDefault();
+    drop.classList.remove('dragging');
+    if (drop.contains(event.target)) addFiles(event.dataTransfer.files);
+  });
+  clear.addEventListener('click', () => {
+    entries.length = 0;
+    list.replaceChildren();
+    status.textContent = '請先加入圖片。';
+    updateButtons();
+  });
+  for (const setting of [format, edge]) {
+    setting.addEventListener('input', () => {
+      if (entries.length) clearResults('設定已更新，請按「開始處理」。');
+    });
+  }
+
+  async function identifyType(file) {
+    const header = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+    if (header[0] === 0xff && header[1] === 0xd8 && header[2] === 0xff) return 'image/jpeg';
+    if ([137, 80, 78, 71, 13, 10, 26, 10].every((byte, i) => header[i] === byte)) return 'image/png';
+    const signature = String.fromCharCode(...header);
+    if (signature.startsWith('RIFF') && signature.slice(8) === 'WEBP') return 'image/webp';
+    throw new Error('檔案格式不符或圖片已損毀。');
+  }
+
+  async function fitQuality(encode) {
+    const highQuality = await encode(0.94);
+    if (highQuality?.size <= LIMIT) return { blob: highQuality };
+    const lowQuality = await encode(0.52);
+    if (!lowQuality || lowQuality.size > LIMIT) return { oversized: lowQuality };
+    let best = lowQuality;
+    let low = 0.52;
+    let high = 0.94;
+    for (let step = 0; step < 5; step++) {
+      const middle = (low + high) / 2;
+      const candidate = await encode(middle);
+      if (candidate?.size <= LIMIT) {
+        best = candidate;
+        low = middle;
+      } else {
+        high = middle;
+      }
+    }
+    return { blob: best };
+  }
+
+  async function resize(file, requestedMime, maxEdge) {
+    const sourceMime = await identifyType(file);
+    const outputMime = requestedMime === 'auto' ? sourceMime : requestedMime;
+    const url = URL.createObjectURL(file);
+    const picture = new Image();
+    const canvas = document.createElement('canvas');
+    try {
+      picture.src = url;
+      try {
+        await picture.decode();
+      } catch {
+        throw new Error('瀏覽器無法讀取這張圖片。');
+      }
+      const { naturalWidth: width, naturalHeight: height } = picture;
+      const longest = Math.max(width, height);
+      if (!longest) throw new Error('圖片沒有有效的尺寸。');
+      if (sourceMime === outputMime && file.size <= LIMIT && longest <= maxEdge) {
+        return { blob: file, width, height, mime: outputMime };
+      }
+
+      const context = canvas.getContext('2d');
+      let scale = Math.min(1, maxEdge / longest, 8192 / longest, Math.sqrt(20_000_000 / (width * height)));
+      const encode = (quality) => new Promise((resolve, reject) => {
+        canvas.toBlob((blob) => {
+          if (blob && blob.type !== outputMime) reject(new Error('此瀏覽器無法輸出選擇的格式。'));
+          else resolve(blob);
+        }, outputMime, quality);
+      });
+
+      for (;;) {
+        canvas.width = Math.max(1, Math.round(width * scale));
+        canvas.height = Math.max(1, Math.round(height * scale));
+        if (outputMime === 'image/jpeg') {
+          context.fillStyle = '#fff';
+          context.fillRect(0, 0, canvas.width, canvas.height);
+        }
+        context.imageSmoothingQuality = 'high';
+        context.drawImage(picture, 0, 0, canvas.width, canvas.height);
+        let outcome;
+        if (outputMime === 'image/png') {
+          const blob = await encode();
+          outcome = blob?.size <= LIMIT ? { blob } : { oversized: blob };
+        } else {
+          outcome = await fitQuality(encode);
+        }
+        if (outcome.blob) return { blob: outcome.blob, width: canvas.width, height: canvas.height, mime: outputMime };
+        if (canvas.width === 1 && canvas.height === 1) throw new Error('瀏覽器無法輸出 500 KB 內的圖片。');
+        const estimatedScale = outcome.oversized ? Math.sqrt(LIMIT / outcome.oversized.size) * 0.96 : 0.5;
+        scale *= Math.max(0.2, Math.min(0.88, estimatedScale));
+      }
+    } finally {
+      URL.revokeObjectURL(url);
+      canvas.width = canvas.height = 0;
+    }
+  }
+
+  run.addEventListener('click', async () => {
+    if (!edge.reportValidity()) return;
+    const maxEdge = edge.value === '' ? Infinity : edge.valueAsNumber;
+    const requestedMime = format.value;
+    busy = true;
+    clearResults('正在處理圖片…');
+    progress.max = entries.length;
+    progress.value = 0;
+    progress.hidden = false;
+    let done = 0;
+    let succeeded = 0;
+    try {
+      for (const entry of entries) {
+        status.textContent = `正在處理第 ${done + 1} / ${entries.length} 張…`;
+        try {
+          const result = await resize(entry.file, requestedMime, maxEdge);
+          if (result.blob.size > LIMIT) throw new Error('輸出檔案超過 500 KB。');
+          entry.result = result;
+          succeeded++;
+          entry.details.className = 'file-details ready';
+          entry.details.textContent = `${sizeLabel(entry.file.size)} → ${sizeLabel(result.blob.size)} · ${result.width} × ${result.height} px`;
+        } catch (error) {
+          entry.failed = true;
+          entry.details.className = 'file-details failed';
+          entry.details.textContent = error instanceof Error ? error.message : '這張圖片處理失敗。';
+        }
+        progress.value = ++done;
+      }
+      status.textContent = `完成 ${succeeded} 張${done > succeeded ? `，失敗 ${done - succeeded} 張` : ''}。${succeeded ? ' 可下載全部成功處理的圖片。' : ''}`;
+    } finally {
+      busy = false;
+      progress.hidden = true;
+      updateButtons();
+    }
+  });
+
+  const crcTable = Uint32Array.from({ length: 256 }, (_, index) => {
+    let value = index;
+    for (let bit = 0; bit < 8; bit++) value = (value >>> 1) ^ ((value & 1) ? 0xedb88320 : 0);
+    return value >>> 0;
+  });
+
+  function crc32(bytes) {
+    let crc = 0xffffffff;
+    for (const byte of bytes) crc = (crc >>> 8) ^ crcTable[(crc ^ byte) & 0xff];
+    return (crc ^ 0xffffffff) >>> 0;
+  }
+
+  function outputName(entry, used) {
+    const stem = entry.file.name.replace(/\.[^.]*$/, '').normalize('NFC')
+      .replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').replace(/^[ .]+|[ .]+$/g, '');
+    let base = Array.from(stem || 'image').slice(0, 56).join('');
+    if (/^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(base)) base = '_' + base;
+    const extension = mimeExtensions[entry.result.mime];
+    let name = `${base}.${extension}`;
+    let counter = 2;
+    while (used.has(name.toLowerCase())) name = `${base} (${counter++}).${extension}`;
+    used.add(name.toLowerCase());
+    return name;
+  }
+
+  async function buildZip(selected) {
+    if (selected.length > 65535) throw new Error('圖片數量超過 ZIP 上限，請分批下載。');
+    const encoder = new TextEncoder();
+    const parts = [];
+    const directory = [];
+    const used = new Set();
+    let offset = 0;
+    let directorySize = 0;
+    const now = new Date();
+    const dosTime = (now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >>> 1);
+    const dosDate = ((Math.max(1980, Math.min(2107, now.getFullYear())) - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate();
+    for (const entry of selected) {
+      const name = encoder.encode(outputName(entry, used));
+      const blob = entry.result.blob;
+      const length = blob.size;
+      const nextOffset = offset + 30 + name.length + length;
+      const nextDirectorySize = directorySize + 46 + name.length;
+      if (nextOffset + nextDirectorySize + 22 >= ZIP_LIMIT) throw new Error('ZIP 超過 4 GB，請分批下載。');
+      const checksum = crc32(new Uint8Array(await blob.arrayBuffer()));
+
+      // Images are already compressed, so ZIP stores their bytes directly.
+      const local = new DataView(new ArrayBuffer(30));
+      local.setUint32(0, 0x04034b50, true);
+      local.setUint16(4, 20, true);
+      local.setUint16(6, 0x0800, true);
+      local.setUint16(10, dosTime, true);
+      local.setUint16(12, dosDate, true);
+      local.setUint32(14, checksum, true);
+      local.setUint32(18, length, true);
+      local.setUint32(22, length, true);
+      local.setUint16(26, name.length, true);
+      parts.push(local.buffer, name, blob);
+
+      const central = new DataView(new ArrayBuffer(46));
+      central.setUint32(0, 0x02014b50, true);
+      central.setUint16(4, 20, true);
+      central.setUint16(6, 20, true);
+      central.setUint16(8, 0x0800, true);
+      central.setUint16(12, dosTime, true);
+      central.setUint16(14, dosDate, true);
+      central.setUint32(16, checksum, true);
+      central.setUint32(20, length, true);
+      central.setUint32(24, length, true);
+      central.setUint16(28, name.length, true);
+      central.setUint32(42, offset, true);
+      directory.push(central.buffer, name);
+      offset = nextOffset;
+      directorySize = nextDirectorySize;
+    }
+    const end = new DataView(new ArrayBuffer(22));
+    end.setUint32(0, 0x06054b50, true);
+    end.setUint16(8, selected.length, true);
+    end.setUint16(10, selected.length, true);
+    end.setUint32(12, directorySize, true);
+    end.setUint32(16, offset, true);
+    return new Blob(parts.concat(directory, end.buffer), { type: 'application/zip' });
+  }
+
+  download.addEventListener('click', async () => {
+    const selected = entries.filter((entry) => entry.result);
+    busy = true;
+    updateButtons();
+    status.textContent = '正在打包 ZIP…';
+    try {
+      const zip = await buildZip(selected);
+      const url = URL.createObjectURL(zip);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'resized-images.zip';
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      status.textContent = `已開始下載 ZIP，內含 ${selected.length} 張圖片。`;
+    } catch (error) {
+      status.textContent = error instanceof Error ? error.message : 'ZIP 打包失敗。';
+    } finally {
+      busy = false;
+      updateButtons();
+    }
+  });
+</script>
+</body>
+</html>
